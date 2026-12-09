@@ -1,0 +1,423 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized store administrator record",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified Google email address of the admin"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Admin role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when added"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "PublicItem": {
+      "title": "PublicItem",
+      "description": "Non-sensitive store catalog item visible to customers on the order form",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Item name in Urdu or English"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Default packing or unit"
+        },
+        "saleRate": {
+          "type": "number",
+          "description": "Current retail sale rate"
+        },
+        "inStock": {
+          "type": "boolean",
+          "description": "Whether item is currently available"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last catalog sync timestamp"
+        }
+      },
+      "required": ["name", "unit", "saleRate", "inStock", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Store inventory item with purchase rate, sale rate, and stock",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "purchaseRate": {
+          "type": "number"
+        },
+        "saleRate": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "lowStockAlert": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "unit", "purchaseRate", "saleRate", "stock", "lowStockAlert", "createdAt", "updatedAt"]
+    },
+    "CustomerOrder": {
+      "title": "CustomerOrder",
+      "description": "Customer order submitted from the public order form",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s()]{7,24}$"
+        },
+        "customerAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "orderItems": {
+          "type": "array",
+          "description": "List of requested items with name and weight"
+        },
+        "itemsSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "delivered", "converted", "cancelled"]
+        },
+        "convertedSaleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "submissionKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderNumber", "customerPhone", "customerAddress", "orderItems", "itemsSummary", "status", "submissionKey", "createdAt", "updatedAt"]
+    },
+    "SaleRecord": {
+      "title": "SaleRecord",
+      "description": "Store sale bill record",
+      "type": "object",
+      "properties": {
+        "billNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "paymentType": {
+          "type": "string",
+          "enum": ["cash", "udhar"]
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "lineItems": {
+          "type": "array"
+        },
+        "sourceOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["billNumber", "dateStr", "paymentType", "totalAmount", "paidAmount", "lineItems", "createdAt"]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Wholesale stock purchase record",
+      "type": "object",
+      "properties": {
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "supplierName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "purchaseRate": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateStr", "supplierName", "itemName", "unit", "quantity", "purchaseRate", "totalAmount", "createdAt"]
+    },
+    "CustomerLedger": {
+      "title": "CustomerLedger",
+      "description": "Customer account for tracking Udhar and Recovery",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "totalUdhar": {
+          "type": "number"
+        },
+        "totalRecovery": {
+          "type": "number"
+        },
+        "balance": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "totalUdhar", "totalRecovery", "balance", "createdAt", "updatedAt"]
+    },
+    "UdharEntry": {
+      "title": "UdharEntry",
+      "description": "Individual credit (udhar) or recovery transaction",
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["udhar", "recovery"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "saleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["customerId", "customerName", "type", "amount", "dateStr", "createdAt"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Daily or monthly shop expense",
+      "type": "object",
+      "properties": {
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "amount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateStr", "category", "amount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized store administrators"
+    },
+    "/public_items/{itemId}": {
+      "schema": { "$ref": "#/entities/PublicItem" },
+      "description": "Publicly readable non-sensitive store catalog for order suggestions"
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Private store inventory with purchase rates and stock"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/CustomerOrder" },
+      "description": "Customer orders submitted publicly without login; readable/manageable only by admin"
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleRecord" },
+      "description": "Admin-only sales invoices"
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseRecord" },
+      "description": "Admin-only wholesale purchases"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerLedger" },
+      "description": "Admin-only customer accounts and running Udhar balance"
+    },
+    "/udhar_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/UdharEntry" },
+      "description": "Admin-only separate Udhar and Recovery ledger entries"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Admin-only store expenses"
+    }
+  }
+}

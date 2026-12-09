@@ -1,0 +1,6 @@
+{
+  "name": "میزان البرکۃ — کریانہ اسٹور",
+  "description": "میزان البرکۃ کریانہ اسٹور کا آن لائن آرڈر فارم اور مکمل حساب کتاب، اسٹاک، سیل، خرید، اُدھار کھاتہ اور منافع مینجمنٹ سسٹم۔",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

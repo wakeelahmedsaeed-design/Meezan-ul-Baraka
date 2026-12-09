@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Jameel Noori Nastaleeq';
+  src: local('Jameel Noori Nastaleeq'),
+       local('JameelNooriNastaleeq'),
+       url('https://cdn.jsdelivr.net/gh/tariq-abdullah/urdu-web-font-CDN/JameelNooriNastaleeq.woff2') format('woff2'),
+       url('https://cdn.jsdelivr.net/gh/tariq-abdullah/urdu-web-font-CDN/JameelNooriNastaleeq.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --font-nastaliq: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif;
+    --font-display: var(--font-nastaliq);
+    --font-sans: var(--font-nastaliq);
+    --font-mono: var(--font-nastaliq);
+  }
+
+  html,
+  body,
+  input,
+  textarea,
+  select,
+  button {
+    font-family: var(--font-nastaliq) !important;
+  }
+
+  html {
+    direction: rtl;
+    font-size: 16px;
+  }
+
+  body {
+    line-height: 1.9;
+  }
+
+  input,
+  textarea,
+  select {
+    line-height: 1.85;
+  }
+}
+
+.font-display-urdu {
+  font-family: var(--font-nastaliq);
+  line-height: 1.9;
+}
+
+.font-tabular {
+  font-family: var(--font-nastaliq);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thermal POS Receipt Print Styles */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-receipt-print,
+  #thermal-receipt-print * {
+    visibility: visible !important;
+    font-family: var(--font-nastaliq) !important;
+  }
+
+  #thermal-receipt-print {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-size: 13px !important;
+    line-height: 1.75 !important;
+  }
+}
