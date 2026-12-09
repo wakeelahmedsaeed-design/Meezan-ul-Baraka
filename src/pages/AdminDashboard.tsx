@@ -72,38 +72,49 @@ export function AdminDashboard() {
   const [udharEntries, setUdharEntries] = useState<UdharEntry[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
 
-  // Auth Readiness Gate
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      setUnauthorizedEmail(null);
+  const verifyUserStatus = async (nextUser: User | null) => {
+    setUser(nextUser);
+    setUnauthorizedEmail(null);
 
-      if (!nextUser || !nextUser.emailVerified) {
-        setIsAdminVerified(false);
-        setAuthReady(true);
-        return;
-      }
+    if (!nextUser || !nextUser.emailVerified) {
+      setIsAdminVerified(false);
+      setAuthReady(true);
+      return;
+    }
 
-      if (nextUser.email === OWNER_ADMIN_EMAIL) {
+    if (nextUser.email === OWNER_ADMIN_EMAIL) {
+      setIsAdminVerified(true);
+      setAuthReady(true);
+      return;
+    }
+
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+      if (adminSnap.exists()) {
         setIsAdminVerified(true);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-        if (adminSnap.exists()) {
-          setIsAdminVerified(true);
-        } else {
-          setIsAdminVerified(false);
-          setUnauthorizedEmail(nextUser.email || 'نامعلوم آئی ڈی');
-        }
-      } catch {
+      } else {
         setIsAdminVerified(false);
         setUnauthorizedEmail(nextUser.email || 'نامعلوم آئی ڈی');
-      } finally {
-        setAuthReady(true);
       }
+    } catch {
+      setIsAdminVerified(false);
+      setUnauthorizedEmail(nextUser.email || 'نامعلوم آئی ڈی');
+    } finally {
+      setAuthReady(true);
+    }
+  };
+
+  const handleRefreshAuth = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    await verifyUserStatus(auth.currentUser);
+  };
+
+  // Auth Readiness Gate
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      void verifyUserStatus(nextUser);
     });
     return unsub;
   }, []);
@@ -271,7 +282,13 @@ export function AdminDashboard() {
   }
 
   if (!user || !isAdminVerified) {
-    return <AdminLoginScreen currentUser={user} unauthorizedEmail={unauthorizedEmail} />;
+    return (
+      <AdminLoginScreen
+        currentUser={user}
+        unauthorizedEmail={unauthorizedEmail}
+        onRefreshAuth={handleRefreshAuth}
+      />
+    );
   }
 
   const desktopTabs: Array<{ id: AdminTab; label: string; count?: number }> = [
