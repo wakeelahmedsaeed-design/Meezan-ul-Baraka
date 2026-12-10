@@ -1,10 +1,8 @@
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Plus, Trash2, Wallet } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type { DateFilterPreset, ExpenseRecord } from '../../types/store';
 import {
-  createSafeId,
   EXPENSE_CATEGORIES,
   formatCurrency,
   getTodayDateStr,
@@ -12,23 +10,28 @@ import {
 } from '../../utils/formatters';
 
 interface ExpensesTabProps {
+  token: string;
   expenses: ExpenseRecord[];
   datePreset: DateFilterPreset;
   customStart: string;
   customEnd: string;
+  onExpensesUpdated: (expenses: ExpenseRecord[]) => void;
 }
 
 export function ExpensesTab({
+  token,
   expenses,
   datePreset,
   customStart,
   customEnd,
+  onExpensesUpdated,
 }: ExpensesTabProps) {
   const [dateStr, setDateStr] = useState(getTodayDateStr());
   const [category, setCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const filteredExpenses = useMemo(
     () =>
@@ -50,19 +53,23 @@ export function ExpensesTab({
     if (amt <= 0) return;
 
     setSaving(true);
-    const id = createSafeId('exp');
+    setErrorMsg('');
     try {
-      await setDoc(doc(db, 'expenses', id), {
-        dateStr,
-        category: category.slice(0, 60),
-        description: description.trim().slice(0, 250),
-        amount: amt,
-        createdAt: serverTimestamp(),
+      const res = await apiRequest<{ expenses: ExpenseRecord[] }>('/api/admin/expenses', {
+        method: 'POST',
+        token,
+        body: {
+          dateStr,
+          category,
+          description: description.trim(),
+          amount: amt,
+        },
       });
+      onExpensesUpdated(res.expenses);
       setDescription('');
       setAmount('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `expenses/${id}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'خرچ محفوظ کرنے میں خرابی پیش آئی۔');
     } finally {
       setSaving(false);
     }
@@ -70,9 +77,13 @@ export function ExpensesTab({
 
   const handleDelete = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'expenses', id));
+      const res = await apiRequest<{ expenses: ExpenseRecord[] }>(
+        `/api/admin/expenses/${encodeURIComponent(id)}`,
+        { method: 'DELETE', token },
+      );
+      onExpensesUpdated(res.expenses);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `expenses/${id}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'حذف کرنے میں خرابی پیش آئی۔');
     }
   };
 
@@ -138,6 +149,12 @@ export function ExpensesTab({
               className="w-full min-h-[42px] px-3 py-2 bg-[#FAFDF9] border border-[#C6E0CC] rounded-xl text-xs"
             />
           </div>
+
+          {errorMsg && (
+            <div className="sm:col-span-2 lg:col-span-4 text-xs text-red-700 font-medium">
+              {errorMsg}
+            </div>
+          )}
 
           <div className="sm:col-span-2 lg:col-span-4">
             <button

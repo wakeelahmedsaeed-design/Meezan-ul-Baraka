@@ -1,18 +1,9 @@
-import {
-  deleteDoc,
-  doc,
-  increment,
-  serverTimestamp,
-  setDoc,
-  writeBatch,
-} from 'firebase/firestore';
 import { MessageCircle, Plus, Trash2, Users } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type { CustomerLedger, UdharEntry, UdharEntryType } from '../../types/store';
 import {
   buildWhatsAppUrl,
-  createSafeId,
   formatCurrency,
   formatNumber,
   getTodayDateStr,
@@ -20,11 +11,20 @@ import {
 } from '../../utils/formatters';
 
 interface UdharTabProps {
+  token: string;
   customers: CustomerLedger[];
   entries: UdharEntry[];
+  onCustomersUpdated: (customers: CustomerLedger[]) => void;
+  onUdharSaved: (payload: { customers: CustomerLedger[]; udharEntries: UdharEntry[] }) => void;
 }
 
-export function UdharTab({ customers, entries }: UdharTabProps) {
+export function UdharTab({
+  token,
+  customers,
+  entries,
+  onCustomersUpdated,
+  onUdharSaved,
+}: UdharTabProps) {
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newAddress, setNewAddress] = useState('');
@@ -37,6 +37,7 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
   const [note, setNote] = useState('');
   const [savingEntry, setSavingEntry] = useState(false);
   const [search, setSearch] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const totals = useMemo(() => {
     return customers.reduce(
@@ -74,24 +75,27 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
     e.preventDefault();
     if (addingCustomer || !newName.trim()) return;
     setAddingCustomer(true);
-    const id = createSafeId('cust');
+    setErrorMsg('');
     try {
-      await setDoc(doc(db, 'customers', id), {
-        name: newName.trim().slice(0, 100),
-        phone: newPhone.trim().slice(0, 24),
-        address: newAddress.trim().slice(0, 300),
-        totalUdhar: 0,
-        totalRecovery: 0,
-        balance: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      setSelectedCustomerId(id);
+      const res = await apiRequest<{ customer: CustomerLedger; customers: CustomerLedger[] }>(
+        '/api/admin/customers',
+        {
+          method: 'POST',
+          token,
+          body: {
+            name: newName.trim(),
+            phone: newPhone.trim(),
+            address: newAddress.trim(),
+          },
+        },
+      );
+      onCustomersUpdated(res.customers);
+      setSelectedCustomerId(res.customer.id);
       setNewName('');
       setNewPhone('');
       setNewAddress('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `customers/${id}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'کسٹمر شامل کرنے میں خرابی پیش آئی۔');
     } finally {
       setAddingCustomer(false);
     }
@@ -103,44 +107,28 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
     const amt = Number(amount) || 0;
     if (amt <= 0) return;
 
-    const cust = customers.find((c) => c.id === selectedCustomerId);
-    if (!cust) return;
-
     setSavingEntry(true);
-    const entryId = createSafeId('udh');
-
+    setErrorMsg('');
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'udhar_entries', entryId), {
-        customerId: cust.id,
-        customerName: cust.name.slice(0, 100),
-        type: entryType,
-        amount: amt,
-        dateStr,
-        saleId: '',
-        note: note.trim().slice(0, 300),
-        createdAt: serverTimestamp(),
+      const res = await apiRequest<{
+        customers: CustomerLedger[];
+        udharEntries: UdharEntry[];
+      }>('/api/admin/udhar', {
+        method: 'POST',
+        token,
+        body: {
+          customerId: selectedCustomerId,
+          type: entryType,
+          amount: amt,
+          dateStr,
+          note: note.trim(),
+        },
       });
-
-      if (entryType === 'udhar') {
-        batch.update(doc(db, 'customers', cust.id), {
-          totalUdhar: increment(amt),
-          balance: increment(amt),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.update(doc(db, 'customers', cust.id), {
-          totalRecovery: increment(amt),
-          balance: increment(-amt),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
+      onUdharSaved(res);
       setAmount('');
       setNote('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `udhar_entries/${entryId}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'اندراج محفوظ کرنے میں خرابی پیش آئی۔');
     } finally {
       setSavingEntry(false);
     }
@@ -148,16 +136,19 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
 
   const handleDeleteCustomer = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'customers', id));
+      const res = await apiRequest<{ customers: CustomerLedger[] }>(
+        `/api/admin/customers/${encodeURIComponent(id)}`,
+        { method: 'DELETE', token },
+      );
+      onCustomersUpdated(res.customers);
       if (selectedCustomerId === id) setSelectedCustomerId('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `customers/${id}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'حذف کرنے میں خرابی پیش آئی۔');
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="bg-white border border-[#D5E6D8] rounded-2xl p-4">
           <div className="text-xs text-[#5C7866]">کل اُدھار دیا گیا</div>
@@ -179,8 +170,13 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
         </div>
       </div>
 
+      {errorMsg && (
+        <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-2.5 text-xs font-medium">
+          {errorMsg}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Add New Customer */}
         <section className="bg-white border border-[#D5E6D8] rounded-2xl p-4 sm:p-5 space-y-4">
           <h3 className="text-base font-bold text-[#0F291A]">نیا کسٹمر کھاتہ کھولیں</h3>
           <form onSubmit={handleAddCustomer} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -217,7 +213,6 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
           </form>
         </section>
 
-        {/* Record Udhar / Recovery */}
         <section className="bg-white border border-[#D5E6D8] rounded-2xl p-4 sm:p-5 space-y-4">
           <h3 className="text-base font-bold text-[#0F291A]">اُدھار یا وصولی درج کریں</h3>
           <form onSubmit={handleAddEntry} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -297,7 +292,6 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
         </section>
       </div>
 
-      {/* Customers List + Ledger History */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-6 bg-white border border-[#D5E6D8] rounded-2xl overflow-hidden">
           <div className="p-4 border-b border-[#ECF5EE] flex items-center justify-between gap-2">
@@ -337,7 +331,7 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="text-left">
-                        <div className="text-[11px] text-[#5C7866]">بقایا</div>
+                        <div className="text-xs text-[#5C7866]">بقایا</div>
                         <div
                           className={`font-tabular text-sm font-bold ${
                             c.balance > 0 ? 'text-amber-700' : 'text-[#15803D]'
@@ -424,7 +418,7 @@ export function UdharTab({ customers, entries }: UdharTabProps) {
                     <div className="text-xs font-bold text-[#0F291A] mt-0.5">
                       {ent.customerName}
                     </div>
-                    {ent.note && <div className="text-[11px] text-[#5C7866]">{ent.note}</div>}
+                    {ent.note && <div className="text-xs text-[#5C7866]">{ent.note}</div>}
                   </div>
                   <div
                     className={`font-tabular text-sm font-bold ${

@@ -1,16 +1,6 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-} from 'firebase/firestore';
 import { CheckCircle2, Plus, Send, ShoppingBasket, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { apiRequest, ApiError } from '../lib/api';
 import type { OrderItemRow, PublicItem } from '../types/store';
 import {
   createSafeId,
@@ -46,29 +36,12 @@ export function CustomerOrderPage() {
     let active = true;
     async function loadSuggestions() {
       try {
-        const q = query(
-          collection(db, 'public_items'),
-          orderBy('name'),
-          limit(100),
-        );
-        const snap = await getDocs(q);
-        if (!active) return;
-        const rows: PublicItem[] = [];
-        snap.forEach((docSnap) => {
-          const data = docSnap.data();
-          if (data && typeof data.name === 'string' && data.inStock === true) {
-            rows.push({
-              id: docSnap.id,
-              name: data.name,
-              unit: String(data.unit || ''),
-              saleRate: Number(data.saleRate || 0),
-              inStock: Boolean(data.inStock),
-            });
-          }
-        });
-        setPublicItems(rows);
+        const res = await apiRequest<{ items: PublicItem[] }>('/api/public-items');
+        if (active && Array.isArray(res.items)) {
+          setPublicItems(res.items);
+        }
       } catch {
-        // Non-blocking: customers can always type any item freely even if catalog is empty
+        // Non-blocking: customers can type any item freely even if catalog is empty
       }
     }
     loadSuggestions();
@@ -145,7 +118,6 @@ export function CustomerOrderPage() {
       return;
     }
 
-    // Duplicate prevention within 2 minutes for identical payload
     const signature = `${cleanPhone}|${cleanAddress}|${cleanedItems
       .map((i) => `${i.name}:${i.weight}`)
       .join(',')}`;
@@ -163,28 +135,23 @@ export function CustomerOrderPage() {
     }
 
     setSubmitting(true);
-    const orderId = createSafeId('ord');
-    const orderNumber = `ORD-${String(Date.now()).slice(-6)}`;
     const submissionKey = createSafeId('sub');
-    const itemsSummary = cleanedItems
-      .map((item) => `${item.name} (${item.weight})`)
-      .join('، ')
-      .slice(0, 1200);
 
     try {
-      await setDoc(doc(db, 'orders', orderId), {
-        orderNumber,
-        customerName: cleanName.slice(0, 80),
-        customerPhone: cleanPhone.slice(0, 24),
-        customerAddress: cleanAddress.slice(0, 300),
-        orderItems: cleanedItems.slice(0, 25),
-        itemsSummary,
-        notes: cleanNotes.slice(0, 300),
-        status: 'pending',
-        convertedSaleId: '',
-        submissionKey,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const res = await apiRequest<{
+        order: {
+          orderNumber: string;
+        };
+      }>('/api/orders', {
+        method: 'POST',
+        body: {
+          customerName: cleanName.slice(0, 80),
+          customerPhone: cleanPhone.slice(0, 24),
+          customerAddress: cleanAddress.slice(0, 300),
+          orderItems: cleanedItems.slice(0, 25),
+          notes: cleanNotes.slice(0, 300),
+          submissionKey,
+        },
       });
 
       try {
@@ -197,7 +164,7 @@ export function CustomerOrderPage() {
       }
 
       setSubmittedOrder({
-        orderNumber,
+        orderNumber: res.order.orderNumber,
         customerName: cleanName,
         customerPhone: cleanPhone,
         customerAddress: cleanAddress,
@@ -205,9 +172,9 @@ export function CustomerOrderPage() {
         notes: cleanNotes,
       });
     } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, `orders/${orderId}`);
-      } catch {
+      if (error instanceof ApiError) {
+        setErrorMsg(error.message);
+      } else {
         setErrorMsg('آرڈر محفوظ کرنے میں دشواری پیش آئی۔ براہِ کرم انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔');
       }
     } finally {
@@ -242,7 +209,7 @@ export function CustomerOrderPage() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-6 sm:py-8">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-6 sm:py-8 space-y-5">
         {submittedOrder ? (
           <section className="bg-white border border-[#C6E0CC] rounded-2xl p-6 sm:p-8 space-y-6">
             <div className="flex flex-col items-center text-center space-y-2">
@@ -488,6 +455,10 @@ export function CustomerOrderPage() {
             </button>
           </form>
         )}
+
+        <div className="bg-[#ECF5EE] border border-[#C6E0CC] rounded-xl px-4 py-3 text-center text-sm font-bold text-[#14532D]">
+          خریدا ہوا سامان واپس یا تبدیل بھی کیا جاسکتا ہے۔
+        </div>
       </main>
 
       <footer className="py-4 text-center text-xs text-[#5C7866]">

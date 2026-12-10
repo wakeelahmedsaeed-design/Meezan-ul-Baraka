@@ -1,16 +1,8 @@
-import {
-  deleteDoc,
-  doc,
-  increment,
-  serverTimestamp,
-  writeBatch,
-} from 'firebase/firestore';
 import { Plus, Trash2, Truck } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type { DateFilterPreset, InventoryItem, PurchaseRecord } from '../../types/store';
 import {
-  createSafeId,
   formatCurrency,
   formatNumber,
   getTodayDateStr,
@@ -19,19 +11,25 @@ import {
 } from '../../utils/formatters';
 
 interface PurchasesTabProps {
+  token: string;
   purchases: PurchaseRecord[];
   inventoryItems: InventoryItem[];
   datePreset: DateFilterPreset;
   customStart: string;
   customEnd: string;
+  onPurchaseSaved: (payload: { purchases: PurchaseRecord[]; items: InventoryItem[] }) => void;
+  onPurchasesUpdated: (purchases: PurchaseRecord[]) => void;
 }
 
 export function PurchasesTab({
+  token,
   purchases,
   inventoryItems,
   datePreset,
   customStart,
   customEnd,
+  onPurchaseSaved,
+  onPurchasesUpdated,
 }: PurchasesTabProps) {
   const [dateStr, setDateStr] = useState(getTodayDateStr());
   const [supplierName, setSupplierName] = useState('');
@@ -75,7 +73,6 @@ export function PurchasesTab({
     if (saving) return;
     setErrorMsg('');
 
-    const cleanSupplier = supplierName.trim() || 'ہول سیلر / سپلائر';
     const cleanItemName = itemName.trim();
     const qty = Number(quantity) || 0;
     const rate = Math.max(0, Number(purchaseRate) || 0);
@@ -86,42 +83,25 @@ export function PurchasesTab({
     }
 
     setSaving(true);
-    const purchaseId = createSafeId('pur');
-    const totalAmount = Math.round(qty * rate * 100) / 100;
-
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'purchases', purchaseId), {
-        dateStr,
-        supplierName: cleanSupplier.slice(0, 120),
-        itemId: selectedItemId,
-        itemName: cleanItemName.slice(0, 120),
-        unit: unit.slice(0, 30),
-        quantity: qty,
-        purchaseRate: rate,
-        totalAmount,
-        notes: notes.trim().slice(0, 300),
-        createdAt: serverTimestamp(),
-      });
-
-      if (selectedItemId) {
-        const inv = inventoryItems.find((i) => i.id === selectedItemId);
-        if (inv) {
-          const updatedStock = Math.round((inv.stock + qty) * 1000) / 1000;
-          batch.update(doc(db, 'items', selectedItemId), {
-            stock: increment(qty),
+      const res = await apiRequest<{ purchases: PurchaseRecord[]; items: InventoryItem[] }>(
+        '/api/admin/purchases',
+        {
+          method: 'POST',
+          token,
+          body: {
+            dateStr,
+            supplierName: supplierName.trim() || 'ہول سیلر / سپلائر',
+            itemId: selectedItemId,
+            itemName: cleanItemName,
+            unit,
+            quantity: qty,
             purchaseRate: rate,
-            updatedAt: serverTimestamp(),
-          });
-          batch.update(doc(db, 'public_items', selectedItemId), {
-            inStock: updatedStock > 0,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      await batch.commit();
-
+            notes: notes.trim(),
+          },
+        },
+      );
+      onPurchaseSaved(res);
       setSupplierName('');
       setSelectedItemId('');
       setItemName('');
@@ -129,7 +109,7 @@ export function PurchasesTab({
       setPurchaseRate('');
       setNotes('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `purchases/${purchaseId}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'خرید محفوظ کرنے میں خرابی پیش آئی۔');
     } finally {
       setSaving(false);
     }
@@ -137,9 +117,13 @@ export function PurchasesTab({
 
   const handleDelete = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'purchases', id));
+      const res = await apiRequest<{ purchases: PurchaseRecord[] }>(
+        `/api/admin/purchases/${encodeURIComponent(id)}`,
+        { method: 'DELETE', token },
+      );
+      onPurchasesUpdated(res.purchases);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `purchases/${id}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'حذف کرنے میں خرابی پیش آئی۔');
     }
   };
 

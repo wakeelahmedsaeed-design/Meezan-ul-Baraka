@@ -1,13 +1,3 @@
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-} from 'firebase/firestore';
 import {
   AlertTriangle,
   BarChart3,
@@ -16,11 +6,12 @@ import {
   LogOut,
   Package,
   Receipt,
+  RefreshCw,
   ShoppingBag,
   Truck,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExpensesTab } from '../components/admin/ExpensesTab';
 import { ItemsTab } from '../components/admin/ItemsTab';
 import { OrdersTab } from '../components/admin/OrdersTab';
@@ -28,7 +19,7 @@ import { PurchasesTab } from '../components/admin/PurchasesTab';
 import { SalesTab } from '../components/admin/SalesTab';
 import { UdharTab } from '../components/admin/UdharTab';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { apiRequest, ApiError } from '../lib/api';
 import type {
   AdminTab,
   CustomerLedger,
@@ -39,6 +30,7 @@ import type {
   PurchaseRecord,
   ReceiptData,
   SaleRecord,
+  StorageMode,
   UdharEntry,
 } from '../types/store';
 import {
@@ -50,13 +42,23 @@ import {
 } from '../utils/formatters';
 import { AdminLoginScreen } from './AdminLoginScreen';
 
-const OWNER_ADMIN_EMAIL = 'wakeelahmedsaeed@gmail.com';
+interface BootstrapResponse {
+  adminId: string;
+  storageMode: StorageMode;
+  hasEnvAdmin: boolean;
+  orders: CustomerOrder[];
+  items: InventoryItem[];
+  sales: SaleRecord[];
+  purchases: PurchaseRecord[];
+  customers: CustomerLedger[];
+  udharEntries: UdharEntry[];
+  expenses: ExpenseRecord[];
+}
 
 export function AdminDashboard() {
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [isAdminVerified, setIsAdminVerified] = useState(false);
-  const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [storageMode, setStorageMode] = useState<StorageMode>('local-file');
+  const [loadingData, setLoadingData] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('month');
@@ -72,158 +74,52 @@ export function AdminDashboard() {
   const [udharEntries, setUdharEntries] = useState<UdharEntry[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
 
-  const verifyUserStatus = async (nextUser: User | null) => {
-    setUser(nextUser);
-    setUnauthorizedEmail(null);
-
-    if (!nextUser || !nextUser.emailVerified) {
-      setIsAdminVerified(false);
-      setAuthReady(true);
-      return;
-    }
-
-    if (nextUser.email === OWNER_ADMIN_EMAIL) {
-      setIsAdminVerified(true);
-      setAuthReady(true);
-      return;
-    }
-
+  const loadBootstrap = useCallback(async (authToken: string) => {
+    setLoadingData(true);
     try {
-      const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-      if (adminSnap.exists()) {
-        setIsAdminVerified(true);
-      } else {
-        setIsAdminVerified(false);
-        setUnauthorizedEmail(nextUser.email || 'نامعلوم آئی ڈی');
+      const res = await apiRequest<BootstrapResponse>('/api/admin/bootstrap', {
+        token: authToken,
+      });
+      setStorageMode(res.storageMode);
+      setOrders(res.orders);
+      setItems(res.items);
+      setSales(res.sales);
+      setPurchases(res.purchases);
+      setCustomers(res.customers);
+      setUdharEntries(res.udharEntries);
+      setExpenses(res.expenses);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setToken(null);
       }
-    } catch {
-      setIsAdminVerified(false);
-      setUnauthorizedEmail(nextUser.email || 'نامعلوم آئی ڈی');
     } finally {
-      setAuthReady(true);
+      setLoadingData(false);
     }
-  };
-
-  const handleRefreshAuth = async () => {
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
-    await auth.currentUser.getIdToken(true);
-    await verifyUserStatus(auth.currentUser);
-  };
-
-  // Auth Readiness Gate
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
-      void verifyUserStatus(nextUser);
-    });
-    return unsub;
   }, []);
 
-  // Firestore Live Listeners (strictly gated on authReady && isAdminVerified)
   useEffect(() => {
-    if (!authReady || !isAdminVerified) return;
+    if (!token) return;
+    void loadBootstrap(token);
 
-    const unsubOrders = onSnapshot(
-      query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(150)),
-      (snap) => {
-        setOrders(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<CustomerOrder, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'orders'),
-    );
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadBootstrap(token);
+      }
+    }, 15000);
 
-    const unsubItems = onSnapshot(
-      query(collection(db, 'items'), orderBy('name'), limit(250)),
-      (snap) => {
-        setItems(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<InventoryItem, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'items'),
-    );
+    return () => window.clearInterval(interval);
+  }, [token, loadBootstrap]);
 
-    const unsubSales = onSnapshot(
-      query(collection(db, 'sales'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setSales(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<SaleRecord, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'sales'),
-    );
-
-    const unsubPurchases = onSnapshot(
-      query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setPurchases(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<PurchaseRecord, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'purchases'),
-    );
-
-    const unsubCustomers = onSnapshot(
-      query(collection(db, 'customers'), orderBy('name'), limit(200)),
-      (snap) => {
-        setCustomers(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<CustomerLedger, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'customers'),
-    );
-
-    const unsubUdhar = onSnapshot(
-      query(collection(db, 'udhar_entries'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setUdharEntries(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<UdharEntry, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'udhar_entries'),
-    );
-
-    const unsubExpenses = onSnapshot(
-      query(collection(db, 'expenses'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setExpenses(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ExpenseRecord, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'expenses'),
-    );
-
-    return () => {
-      unsubOrders();
-      unsubItems();
-      unsubSales();
-      unsubPurchases();
-      unsubCustomers();
-      unsubUdhar();
-      unsubExpenses();
-    };
-  }, [authReady, isAdminVerified]);
+  const handleLogout = async () => {
+    if (token) {
+      try {
+        await apiRequest('/api/auth/logout', { method: 'POST', token });
+      } catch {
+        // ignore logout error
+      }
+    }
+    setToken(null);
+  };
 
   const metrics = useMemo(() => {
     const filteredSales = sales.filter((s) =>
@@ -253,7 +149,6 @@ export function AdminDashboard() {
       0,
     );
 
-    // Simple Profit Formula: کل سیل - (کل خرید + کل اخراجات)
     const netProfit = totalSales - (totalPurchases + totalExpenses);
     const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
     const totalReceivableUdhar = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
@@ -273,20 +168,13 @@ export function AdminDashboard() {
     };
   }, [sales, purchases, expenses, orders, customers, items, datePreset, customStart, customEnd]);
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#F6FAF6] flex items-center justify-center p-4" dir="rtl">
-        <div className="text-sm font-semibold text-[#3D5A47]">لوڈ ہو رہا ہے...</div>
-      </div>
-    );
-  }
-
-  if (!user || !isAdminVerified) {
+  if (!token) {
     return (
       <AdminLoginScreen
-        currentUser={user}
-        unauthorizedEmail={unauthorizedEmail}
-        onRefreshAuth={handleRefreshAuth}
+        onAuthenticated={({ token: nextToken, storageMode: nextMode }) => {
+          setStorageMode(nextMode);
+          setToken(nextToken);
+        }}
       />
     );
   }
@@ -310,7 +198,6 @@ export function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-[#F6FAF6] text-[#112418] pb-20 md:pb-8" dir="rtl">
-      {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#D5E6D8]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <span className="font-display-urdu text-lg sm:text-xl font-bold text-[#0F291A] whitespace-nowrap shrink-0">
@@ -337,7 +224,7 @@ export function AdminDashboard() {
 
           <button
             type="button"
-            onClick={() => signOut(auth)}
+            onClick={handleLogout}
             className="min-h-[38px] px-3.5 py-1.5 bg-[#ECF5EE] text-[#15803D] border border-[#C6E0CC] text-xs font-bold rounded-xl hover:bg-[#DCFCE7] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -347,7 +234,14 @@ export function AdminDashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* Workspace Toolbar: Complete Tab Switcher + Date Filter */}
+        {storageMode === 'vercel-ephemeral' && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl px-4 py-3 text-xs leading-relaxed">
+            <strong>اہم اطلاع (Vercel):</strong> مستقل آن لائن ڈیٹا محفوظ کرنے کے لیے اپنے Vercel ڈیش بورڈ میں{' '}
+            <strong>Storage → Upstash Redis (مفت)</strong> جوڑیں اور <code>ADMIN_ID</code> و{' '}
+            <code>ADMIN_PASSWORD</code> سیٹ کریں۔
+          </div>
+        )}
+
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-[#D5E6D8] rounded-2xl p-3">
           <div className="flex flex-wrap items-center gap-1">
             {desktopTabs.map((t) => (
@@ -367,57 +261,68 @@ export function AdminDashboard() {
             ))}
           </div>
 
-          {showDateFilter && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-[#5C7866] shrink-0 hidden sm:block" />
-              {(
-                [
-                  ['today', 'آج'],
-                  ['week', '7 دن'],
-                  ['month', 'اس ماہ'],
-                  ['all', 'تمام'],
-                  ['custom', 'مخصوص تاریخ'],
-                ] as const
-              ).map(([preset, label]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setDatePreset(preset)}
-                  className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    datePreset === preset
-                      ? 'bg-[#ECF5EE] text-[#15803D] border border-[#86EFAC] font-bold'
-                      : 'text-[#4A6B55] hover:bg-[#F6FAF6]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {showDateFilter && (
+              <>
+                <Calendar className="w-4 h-4 text-[#5C7866] shrink-0 hidden sm:block" />
+                {(
+                  [
+                    ['today', 'آج'],
+                    ['week', '7 دن'],
+                    ['month', 'اس ماہ'],
+                    ['all', 'تمام'],
+                    ['custom', 'مخصوص تاریخ'],
+                  ] as const
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDatePreset(preset)}
+                    className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      datePreset === preset
+                        ? 'bg-[#ECF5EE] text-[#15803D] border border-[#86EFAC] font-bold'
+                        : 'text-[#4A6B55] hover:bg-[#F6FAF6]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
 
-              {datePreset === 'custom' && (
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="px-2 py-1 bg-[#FAFDF9] border border-[#C6E0CC] rounded-lg text-xs font-tabular"
-                  />
-                  <span className="text-xs text-[#5C7866]">تا</span>
-                  <input
-                    type="date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="px-2 py-1 bg-[#FAFDF9] border border-[#C6E0CC] rounded-lg text-xs font-tabular"
-                  />
-                </div>
-              )}
-            </div>
-          )}
+                {datePreset === 'custom' && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={customStart}
+                      onChange={(e) => setCustomStart(e.target.value)}
+                      className="px-2 py-1 bg-[#FAFDF9] border border-[#C6E0CC] rounded-lg text-xs font-tabular"
+                    />
+                    <span className="text-xs text-[#5C7866]">تا</span>
+                    <input
+                      type="date"
+                      value={customEnd}
+                      onChange={(e) => setCustomEnd(e.target.value)}
+                      className="px-2 py-1 bg-[#FAFDF9] border border-[#C6E0CC] rounded-lg text-xs font-tabular"
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              disabled={loadingData}
+              onClick={() => void loadBootstrap(token)}
+              className="min-h-[34px] px-2.5 py-1 text-xs font-bold rounded-lg bg-[#ECF5EE] text-[#15803D] hover:bg-[#DCFCE7] inline-flex items-center gap-1"
+              title="تازہ ترین ڈیٹا حاصل کریں"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+              <span>تازہ کریں</span>
+            </button>
+          </div>
         </div>
 
-        {/* Active View Content */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
-            {/* Simple Profit Formula Highlight */}
             <section className="bg-white border border-[#D5E6D8] rounded-2xl p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECF5EE] pb-3">
                 <div>
@@ -437,7 +342,7 @@ export function AdminDashboard() {
                   <div className="font-tabular text-2xl font-bold text-[#15803D]">
                     {formatCurrency(metrics.totalSales)}
                   </div>
-                  <div className="text-[11px] text-[#5C7866]">
+                  <div className="text-xs text-[#5C7866]">
                     نقد: {formatNumber(metrics.cashSales)} · اُدھار: {formatNumber(metrics.udharSales)}
                   </div>
                 </div>
@@ -447,7 +352,7 @@ export function AdminDashboard() {
                   <div className="font-tabular text-2xl font-bold text-[#0F291A]">
                     {formatCurrency(metrics.totalPurchases)}
                   </div>
-                  <div className="text-[11px] text-[#5C7866]">ہول سیل و اسٹاک خریداری</div>
+                  <div className="text-xs text-[#5C7866]">ہول سیل و اسٹاک خریداری</div>
                 </div>
 
                 <div className="bg-[#F6FAF6] border border-[#D5E6D8] rounded-2xl p-4 space-y-1">
@@ -455,7 +360,7 @@ export function AdminDashboard() {
                   <div className="font-tabular text-2xl font-bold text-[#0F291A]">
                     {formatCurrency(metrics.totalExpenses)}
                   </div>
-                  <div className="text-[11px] text-[#5C7866]">دکان کے متفرق اخراجات</div>
+                  <div className="text-xs text-[#5C7866]">دکان کے متفرق اخراجات</div>
                 </div>
 
                 <div
@@ -475,14 +380,13 @@ export function AdminDashboard() {
                   >
                     {formatCurrency(metrics.netProfit)}
                   </div>
-                  <div className="text-[11px] text-[#3D5A47]">
+                  <div className="text-xs text-[#3D5A47]">
                     {metrics.netProfit >= 0 ? 'منافع بخش صورتحال' : 'اخراجات/خرید سیل سے زیادہ ہیں'}
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Operational Action Cards */}
             <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <button
                 type="button"
@@ -536,7 +440,6 @@ export function AdminDashboard() {
               </button>
             </section>
 
-            {/* Quick Actions */}
             <section className="bg-white border border-[#D5E6D8] rounded-2xl p-5">
               <h3 className="text-sm font-bold text-[#0F291A] mb-3">فوری اندراج</h3>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -579,18 +482,25 @@ export function AdminDashboard() {
 
         {activeTab === 'orders' && (
           <OrdersTab
+            token={token}
             orders={orders}
             inventoryItems={items}
             datePreset={datePreset}
             customStart={customStart}
             customEnd={customEnd}
             onShowReceipt={setActiveReceipt}
-            onOrderConverted={() => {}}
+            onOrdersUpdated={setOrders}
+            onOrderConverted={(payload) => {
+              setOrders(payload.orders);
+              setSales(payload.sales);
+              setItems(payload.items);
+            }}
           />
         )}
 
         {activeTab === 'sales' && (
           <SalesTab
+            token={token}
             sales={sales}
             inventoryItems={items}
             customers={customers}
@@ -598,34 +508,61 @@ export function AdminDashboard() {
             customStart={customStart}
             customEnd={customEnd}
             onShowReceipt={setActiveReceipt}
+            onSaleSaved={(payload) => {
+              setSales(payload.sales);
+              setItems(payload.items);
+              setCustomers(payload.customers);
+              setUdharEntries(payload.udharEntries);
+            }}
+            onSalesUpdated={setSales}
           />
         )}
 
-        {activeTab === 'items' && <ItemsTab items={items} />}
+        {activeTab === 'items' && (
+          <ItemsTab token={token} items={items} onItemsUpdated={setItems} />
+        )}
 
         {activeTab === 'purchases' && (
           <PurchasesTab
+            token={token}
             purchases={purchases}
             inventoryItems={items}
             datePreset={datePreset}
             customStart={customStart}
             customEnd={customEnd}
+            onPurchaseSaved={(payload) => {
+              setPurchases(payload.purchases);
+              setItems(payload.items);
+            }}
+            onPurchasesUpdated={setPurchases}
           />
         )}
 
-        {activeTab === 'udhar' && <UdharTab customers={customers} entries={udharEntries} />}
+        {activeTab === 'udhar' && (
+          <UdharTab
+            token={token}
+            customers={customers}
+            entries={udharEntries}
+            onCustomersUpdated={setCustomers}
+            onUdharSaved={(payload) => {
+              setCustomers(payload.customers);
+              setUdharEntries(payload.udharEntries);
+            }}
+          />
+        )}
 
         {activeTab === 'expenses' && (
           <ExpensesTab
+            token={token}
             expenses={expenses}
             datePreset={datePreset}
             customStart={customStart}
             customEnd={customEnd}
+            onExpensesUpdated={setExpenses}
           />
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (5 Thumb-Zone Destinations, <= 15% Sticky Cap) */}
       <nav
         aria-label="ایڈمن نیویگیشن"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#D5E6D8]"

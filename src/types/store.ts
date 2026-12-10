@@ -1,10 +1,9 @@
-import { Timestamp } from 'firebase/firestore';
-
 export type OrderStatus = 'pending' | 'delivered' | 'converted' | 'cancelled';
 export type PaymentType = 'cash' | 'udhar';
 export type UdharEntryType = 'udhar' | 'recovery';
 export type DateFilterPreset = 'today' | 'week' | 'month' | 'all' | 'custom';
 export type AdminTab = 'dashboard' | 'orders' | 'sales' | 'items' | 'purchases' | 'udhar' | 'expenses';
+export type StorageMode = 'upstash-redis' | 'local-file' | 'vercel-ephemeral';
 
 export interface PublicItem {
   id: string;
@@ -12,7 +11,6 @@ export interface PublicItem {
   unit: string;
   saleRate: number;
   inStock: boolean;
-  updatedAt?: Timestamp;
 }
 
 export interface InventoryItem {
@@ -23,8 +21,8 @@ export interface InventoryItem {
   saleRate: number;
   stock: number;
   lowStockAlert: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface OrderItemRow {
@@ -44,8 +42,8 @@ export interface CustomerOrder {
   status: OrderStatus;
   convertedSaleId: string;
   submissionKey: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SaleLineItem {
@@ -70,7 +68,7 @@ export interface SaleRecord {
   lineItems: SaleLineItem[];
   sourceOrderId: string;
   notes: string;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export interface PurchaseRecord {
@@ -84,7 +82,7 @@ export interface PurchaseRecord {
   purchaseRate: number;
   totalAmount: number;
   notes: string;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export interface CustomerLedger {
@@ -95,8 +93,8 @@ export interface CustomerLedger {
   totalUdhar: number;
   totalRecovery: number;
   balance: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface UdharEntry {
@@ -108,7 +106,7 @@ export interface UdharEntry {
   dateStr: string;
   saleId: string;
   note: string;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export interface ExpenseRecord {
@@ -117,7 +115,7 @@ export interface ExpenseRecord {
   category: string;
   description: string;
   amount: number;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export interface ReceiptData {

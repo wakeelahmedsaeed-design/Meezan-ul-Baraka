@@ -1,30 +1,16 @@
-import {
-  doc,
-  serverTimestamp,
-  writeBatch,
-} from 'firebase/firestore';
 import { AlertTriangle, Edit3, Package, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type { InventoryItem } from '../../types/store';
-import { createSafeId, formatNumber, UNIT_OPTIONS } from '../../utils/formatters';
+import { formatNumber, UNIT_OPTIONS } from '../../utils/formatters';
 
 interface ItemsTabProps {
+  token: string;
   items: InventoryItem[];
+  onItemsUpdated: (items: InventoryItem[]) => void;
 }
 
-const STARTER_ITEMS = [
-  { name: 'چینی', unit: 'کلو', purchaseRate: 135, saleRate: 150, stock: 100, lowStockAlert: 15 },
-  { name: 'چکی آٹا', unit: 'کلو', purchaseRate: 115, saleRate: 130, stock: 200, lowStockAlert: 25 },
-  { name: 'باسمتی چاول', unit: 'کلو', purchaseRate: 280, saleRate: 320, stock: 80, lowStockAlert: 10 },
-  { name: 'کوکنگ آئل', unit: 'لیٹر', purchaseRate: 480, saleRate: 530, stock: 60, lowStockAlert: 10 },
-  { name: 'دال مسور', unit: 'کلو', purchaseRate: 260, saleRate: 300, stock: 40, lowStockAlert: 8 },
-  { name: 'چائے کی پتی', unit: 'پیکٹ', purchaseRate: 390, saleRate: 440, stock: 35, lowStockAlert: 6 },
-  { name: 'نمک', unit: 'پیکٹ', purchaseRate: 40, saleRate: 55, stock: 70, lowStockAlert: 10 },
-  { name: 'نہانے کا صابن', unit: 'عدد', purchaseRate: 105, saleRate: 125, stock: 50, lowStockAlert: 10 },
-];
-
-export function ItemsTab({ items }: ItemsTabProps) {
+export function ItemsTab({ token, items, onItemsUpdated }: ItemsTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<string>('کلو');
@@ -80,51 +66,25 @@ export function ItemsTab({ items }: ItemsTabProps) {
       return;
     }
 
-    const pRate = Math.max(0, Number(purchaseRate) || 0);
-    const sRate = Math.max(0, Number(saleRate) || 0);
-    const stk = Number(stock) || 0;
-    const alertQty = Math.max(0, Number(lowStockAlert) || 0);
-
     setSaving(true);
-    const itemId = editingId || createSafeId('item');
-
     try {
-      const batch = writeBatch(db);
-      if (editingId) {
-        batch.update(doc(db, 'items', itemId), {
-          name: cleanName.slice(0, 120),
-          unit: unit.slice(0, 30),
-          purchaseRate: pRate,
-          saleRate: sRate,
-          stock: stk,
-          lowStockAlert: alertQty,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(doc(db, 'items', itemId), {
-          name: cleanName.slice(0, 120),
-          unit: unit.slice(0, 30),
-          purchaseRate: pRate,
-          saleRate: sRate,
-          stock: stk,
-          lowStockAlert: alertQty,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      batch.set(doc(db, 'public_items', itemId), {
-        name: cleanName.slice(0, 120),
-        unit: unit.slice(0, 30),
-        saleRate: sRate,
-        inStock: stk > 0,
-        updatedAt: serverTimestamp(),
+      const res = await apiRequest<{ items: InventoryItem[] }>('/api/admin/items', {
+        method: 'POST',
+        token,
+        body: {
+          id: editingId || undefined,
+          name: cleanName,
+          unit,
+          purchaseRate: Math.max(0, Number(purchaseRate) || 0),
+          saleRate: Math.max(0, Number(saleRate) || 0),
+          stock: Number(stock) || 0,
+          lowStockAlert: Math.max(0, Number(lowStockAlert) || 0),
+        },
       });
-
-      await batch.commit();
+      onItemsUpdated(res.items);
       resetForm();
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `items/${itemId}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'محفوظ کرنے میں خرابی پیش آئی۔');
     } finally {
       setSaving(false);
     }
@@ -132,13 +92,14 @@ export function ItemsTab({ items }: ItemsTabProps) {
 
   const handleDelete = async (itemId: string) => {
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'items', itemId));
-      batch.delete(doc(db, 'public_items', itemId));
-      await batch.commit();
+      const res = await apiRequest<{ items: InventoryItem[] }>(
+        `/api/admin/items/${encodeURIComponent(itemId)}`,
+        { method: 'DELETE', token },
+      );
+      onItemsUpdated(res.items);
       if (editingId === itemId) resetForm();
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `items/${itemId}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'حذف کرنے میں خرابی پیش آئی۔');
     }
   };
 
@@ -146,25 +107,13 @@ export function ItemsTab({ items }: ItemsTabProps) {
     if (saving || items.length > 0) return;
     setSaving(true);
     try {
-      const batch = writeBatch(db);
-      STARTER_ITEMS.forEach((st, idx) => {
-        const id = createSafeId(`item${idx}`);
-        batch.set(doc(db, 'items', id), {
-          ...st,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'public_items', id), {
-          name: st.name,
-          unit: st.unit,
-          saleRate: st.saleRate,
-          inStock: st.stock > 0,
-          updatedAt: serverTimestamp(),
-        });
+      const res = await apiRequest<{ items: InventoryItem[] }>('/api/admin/items/starter', {
+        method: 'POST',
+        token,
       });
-      await batch.commit();
+      onItemsUpdated(res.items);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'items/starter');
+      setErrorMsg(error instanceof ApiError ? error.message : 'شامل کرنے میں خرابی پیش آئی۔');
     } finally {
       setSaving(false);
     }
@@ -178,9 +127,7 @@ export function ItemsTab({ items }: ItemsTabProps) {
             <h2 className="text-lg font-bold text-[#0F291A]">
               {editingId ? 'آئٹم کی تفصیل تبدیل کریں' : 'نیا سامان / اسٹاک شامل کریں'}
             </h2>
-            <p className="text-xs text-[#5C7866]">
-              خرید و سیل ریٹ اور موجودہ اسٹاک درج کریں
-            </p>
+            <p className="text-xs text-[#5C7866]">خرید و سیل ریٹ اور موجودہ اسٹاک درج کریں</p>
           </div>
           {items.length === 0 && (
             <button
@@ -366,7 +313,7 @@ export function ItemsTab({ items }: ItemsTabProps) {
                         >
                           {isLow && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
                           <span>{formatNumber(item.stock)}</span>
-                          {isLow && <span className="font-sans text-[11px]">(کم اسٹاک)</span>}
+                          {isLow && <span className="font-sans text-xs">(کم اسٹاک)</span>}
                         </span>
                       </td>
                       <td className="py-3 px-4">

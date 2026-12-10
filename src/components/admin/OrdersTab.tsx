@@ -1,11 +1,4 @@
 import {
-  doc,
-  increment,
-  serverTimestamp,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import {
   CheckCircle2,
   MessageCircle,
   Phone,
@@ -14,7 +7,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type {
   CustomerOrder,
   DateFilterPreset,
@@ -22,77 +15,91 @@ import type {
   OrderStatus,
   ReceiptData,
   SaleLineItem,
+  SaleRecord,
 } from '../../types/store';
 import {
   buildWhatsAppUrl,
-  createSafeId,
   formatCurrency,
   formatNumber,
   formatTimestampUrdu,
   getOrderStatusLabel,
   getTodayDateStr,
   isDateInRange,
+  isoToDateStr,
   parseOrderItemsForSale,
-  timestampToDateStr,
 } from '../../utils/formatters';
 
 interface OrdersTabProps {
+  token: string;
   orders: CustomerOrder[];
   inventoryItems: InventoryItem[];
   datePreset: DateFilterPreset;
   customStart: string;
   customEnd: string;
   onShowReceipt: (receipt: ReceiptData) => void;
-  onOrderConverted: (saleId: string) => void;
+  onOrdersUpdated: (orders: CustomerOrder[]) => void;
+  onOrderConverted: (payload: {
+    orders: CustomerOrder[];
+    sales: SaleRecord[];
+    items: InventoryItem[];
+  }) => void;
 }
 
 export function OrdersTab({
+  token,
   orders,
   inventoryItems,
   datePreset,
   customStart,
   customEnd,
   onShowReceipt,
+  onOrdersUpdated,
   onOrderConverted,
 }: OrdersTabProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Quick rate editor when an order has unmatched items or admin wants to inspect before converting
   const [editingOrder, setEditingOrder] = useState<CustomerOrder | null>(null);
   const [editableLines, setEditableLines] = useState<SaleLineItem[]>([]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((ord) => {
       if (statusFilter !== 'all' && ord.status !== statusFilter) return false;
-      const dStr = timestampToDateStr(ord.createdAt);
+      const dStr = isoToDateStr(ord.createdAt);
       return isDateInRange(dStr, datePreset, customStart, customEnd);
     });
   }, [orders, statusFilter, datePreset, customStart, customEnd]);
 
-  const handleStatusChange = async (order: CustomerOrder, newStatus: OrderStatus) => {
+  const handleStatusChange = async (order: CustomerOrder, newStatus: 'pending' | 'delivered' | 'cancelled') => {
     if (busyId) return;
     setBusyId(order.id);
     setFeedback(null);
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
-        status: newStatus,
-        updatedAt: serverTimestamp(),
-      });
+      const res = await apiRequest<{ orders: CustomerOrder[] }>(
+        `/api/admin/orders/${encodeURIComponent(order.id)}/status`,
+        {
+          method: 'PATCH',
+          token,
+          body: { status: newStatus },
+        },
+      );
+      onOrdersUpdated(res.orders);
       setFeedback({
         type: 'ok',
         text: `آرڈر ${order.orderNumber} کا اسٹیٹس "${getOrderStatusLabel(newStatus)}" کر دیا گیا۔`,
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
+      setFeedback({
+        type: 'err',
+        text: error instanceof ApiError ? error.message : 'اسٹیٹس اپ ڈیٹ کرنے میں خرابی پیش آئی۔',
+      });
     } finally {
       setBusyId(null);
     }
   };
 
   const executeConversion = async (order: CustomerOrder, lines: SaleLineItem[]) => {
-    // Duplicate guard
     if (order.status === 'converted' || order.convertedSaleId) {
       setFeedback({
         type: 'err',
@@ -104,91 +111,53 @@ export function OrdersTab({
     setBusyId(order.id);
     setFeedback(null);
 
-    const saleId = createSafeId('sale');
-    const billNumber = `BILL-${String(Date.now()).slice(-6)}`;
-    const dateStr = getTodayDateStr();
-    const totalAmount =
-      Math.round(lines.reduce((sum, l) => sum + (Number(l.total) || 0), 0) * 100) / 100;
-
     try {
-      const batch = writeBatch(db);
-
-      // 1. Create sale record
-      batch.set(doc(db, 'sales', saleId), {
-        billNumber,
-        dateStr,
-        customerId: '',
-        customerName: order.customerName || 'واک ان / آن لائن کسٹمر',
-        customerPhone: order.customerPhone,
-        paymentType: 'cash',
-        totalAmount,
-        paidAmount: totalAmount,
-        lineItems: lines.slice(0, 50),
-        sourceOrderId: order.id,
-        notes: `آن لائن آرڈر ${order.orderNumber} سے کنورٹ شدہ`,
-        createdAt: serverTimestamp(),
+      const res = await apiRequest<{
+        sale: SaleRecord;
+        orders: CustomerOrder[];
+        sales: SaleRecord[];
+        items: InventoryItem[];
+      }>(`/api/admin/orders/${encodeURIComponent(order.id)}/convert`, {
+        method: 'POST',
+        token,
+        body: { lineItems: lines },
       });
 
-      // 2. Lock order as converted with convertedSaleId
-      batch.update(doc(db, 'orders', order.id), {
-        status: 'converted',
-        convertedSaleId: saleId,
-        updatedAt: serverTimestamp(),
-      });
-
-      // 3. Deduct inventory stock for matched items (aggregated by itemId)
-      const stockDeductions = new Map<string, number>();
-      for (const line of lines) {
-        if (line.itemId && line.quantity > 0) {
-          stockDeductions.set(
-            line.itemId,
-            (stockDeductions.get(line.itemId) || 0) + line.quantity,
-          );
-        }
-      }
-
-      for (const [itemId, qtyToDeduct] of stockDeductions.entries()) {
-        const inv = inventoryItems.find((x) => x.id === itemId);
-        if (inv) {
-          const newStock = Math.round((inv.stock - qtyToDeduct) * 1000) / 1000;
-          batch.update(doc(db, 'items', itemId), {
-            stock: increment(-qtyToDeduct),
-            updatedAt: serverTimestamp(),
-          });
-          batch.update(doc(db, 'public_items', itemId), {
-            inStock: newStock > 0,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      await batch.commit();
       setEditingOrder(null);
+      onOrderConverted({
+        orders: res.orders,
+        sales: res.sales,
+        items: res.items,
+      });
+
       setFeedback({
         type: 'ok',
-        text: `آرڈر ${order.orderNumber} ایک کلک میں سیل بل ${billNumber} میں تبدیل اور اسٹاک سے منہا ہو گیا۔`,
+        text: `آرڈر ${order.orderNumber} ایک کلک میں سیل بل ${res.sale.billNumber} میں تبدیل اور اسٹاک سے منہا ہو گیا۔`,
       });
-      onOrderConverted(saleId);
+
       onShowReceipt({
         title: 'سیل بل رسید (آن لائن آرڈر)',
-        billNumber,
-        dateStr,
+        billNumber: res.sale.billNumber,
+        dateStr: res.sale.dateStr || getTodayDateStr(),
         customerName: order.customerName || 'آن لائن کسٹمر',
         customerPhone: order.customerPhone,
         customerAddress: order.customerAddress,
         paymentTypeLabel: 'نقد / کیش آن ڈیلیوری',
-        lines: lines.map((l) => ({
+        lines: res.sale.lineItems.map((l) => ({
           name: l.name,
           qtyLabel: `${formatNumber(l.quantity)} ${l.unit}`,
           rate: l.rate,
           total: l.total,
         })),
-        totalAmount,
-        paidAmount: totalAmount,
+        totalAmount: res.sale.totalAmount,
+        paidAmount: res.sale.paidAmount,
         notes: order.notes,
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
+      setFeedback({
+        type: 'err',
+        text: error instanceof ApiError ? error.message : 'سیل کنورژن میں خرابی پیش آئی۔',
+      });
     } finally {
       setBusyId(null);
     }
@@ -205,11 +174,9 @@ export function OrdersTab({
     }
 
     const parsed = parseOrderItemsForSale(order.orderItems, inventoryItems);
-    // If all items matched inventory with rate > 0, execute 1-click conversion immediately!
     if (parsed.unmatchedCount === 0 && parsed.lineItems.every((l) => l.rate > 0)) {
       await executeConversion(order, parsed.lineItems);
     } else {
-      // Open quick review modal pre-parsed so admin can fill missing item rate in 1 step
       setEditableLines(parsed.lineItems);
       setEditingOrder(order);
     }
@@ -219,7 +186,7 @@ export function OrdersTab({
     onShowReceipt({
       title: 'آرڈر ڈیلیوری سلپ',
       billNumber: order.orderNumber,
-      dateStr: timestampToDateStr(order.createdAt),
+      dateStr: isoToDateStr(order.createdAt),
       customerName: order.customerName || 'خریدار',
       customerPhone: order.customerPhone,
       customerAddress: order.customerAddress,
@@ -363,7 +330,7 @@ export function OrdersTab({
                       </div>
                     ))}
                     {parsedPreview.matchedCount > 0 && !isConverted && (
-                      <div className="pt-1.5 border-t border-[#D5E6D8] text-[11px] text-[#15803D]">
+                      <div className="pt-1.5 border-t border-[#D5E6D8] text-xs text-[#15803D]">
                         اسٹاک میچ: {parsedPreview.matchedCount} آئٹم (تخمینی رقم:{' '}
                         {formatCurrency(
                           parsedPreview.lineItems.reduce((s, l) => s + l.total, 0),
@@ -372,7 +339,7 @@ export function OrdersTab({
                       </div>
                     )}
                     {order.notes && (
-                      <div className="pt-1 text-[11px] text-[#5C7866]">نوٹ: {order.notes}</div>
+                      <div className="pt-1 text-xs text-[#5C7866]">نوٹ: {order.notes}</div>
                     )}
                   </div>
                 </div>
@@ -435,7 +402,6 @@ export function OrdersTab({
         </div>
       )}
 
-      {/* Quick Rate Completion Modal when some ordered items weren't matched in inventory */}
       {editingOrder && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
@@ -462,12 +428,12 @@ export function OrdersTab({
                 >
                   <div className="col-span-5">
                     <div className="font-bold text-[#112418]">{line.name}</div>
-                    <div className="text-[11px] text-[#5C7866]">
+                    <div className="text-xs text-[#5C7866]">
                       {line.itemId ? 'اسٹاک سے میچ شدہ (کٹوتی ہو گی)' : 'نیا/کھلا آئٹم'}
                     </div>
                   </div>
                   <div className="col-span-3">
-                    <label className="block text-[10px] text-[#5C7866]">مقدار ({line.unit})</label>
+                    <label className="block text-xs text-[#5C7866]">مقدار ({line.unit})</label>
                     <input
                       type="number"
                       step="any"
@@ -487,7 +453,7 @@ export function OrdersTab({
                     />
                   </div>
                   <div className="col-span-4">
-                    <label className="block text-[10px] text-[#5C7866]">ریٹ (روپے)</label>
+                    <label className="block text-xs text-[#5C7866]">ریٹ (روپے)</label>
                     <input
                       type="number"
                       step="any"

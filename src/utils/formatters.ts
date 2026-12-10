@@ -1,4 +1,3 @@
-import { Timestamp } from 'firebase/firestore';
 import type {
   DateFilterPreset,
   InventoryItem,
@@ -72,18 +71,20 @@ export function isDateInRange(
   return true;
 }
 
-export function timestampToDateStr(ts?: Timestamp): string {
-  if (!ts) return getTodayDateStr();
-  const d = ts.toDate();
+export function isoToDateStr(iso?: string): string {
+  if (!iso) return getTodayDateStr();
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return getTodayDateStr();
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
-export function formatTimestampUrdu(ts?: Timestamp): string {
-  if (!ts) return 'ابھی';
-  const d = ts.toDate();
+export function formatTimestampUrdu(iso?: string): string {
+  if (!iso) return 'ابھی';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'ابھی';
   return d.toLocaleString('ur-PK', {
     day: '2-digit',
     month: 'short',
@@ -193,7 +194,6 @@ export function parseWeightToQuantity(weightStr: string, itemUnit: string): numb
   const clean = convertUrduDigitsToAscii(weightStr).trim().toLowerCase();
   if (!clean) return 1;
 
-  // Common Urdu fractional phrases
   if (clean.includes('آدھا') || clean.includes('ادھا')) {
     return itemUnit === 'گرام' ? 500 : 0.5;
   }
@@ -212,14 +212,12 @@ export function parseWeightToQuantity(weightStr: string, itemUnit: string): numb
   const val = parseFloat(numMatch[1]);
   if (!Number.isFinite(val) || val <= 0) return 1;
 
-  // Convert grams to kg if inventory item unit is کلو
   const isGramsInput =
     clean.includes('گرام') || /\b(g|gm|gms|gram|grams)\b/.test(clean);
   if (isGramsInput && (itemUnit === 'کلو' || itemUnit.toLowerCase() === 'kg')) {
     return Math.round((val / 1000) * 1000) / 1000;
   }
 
-  // Convert kg to grams if inventory item unit is گرام
   const isKgInput = clean.includes('کلو') || /\b(kg|kgs)\b/.test(clean);
   if (isKgInput && itemUnit === 'گرام') {
     return val * 1000;

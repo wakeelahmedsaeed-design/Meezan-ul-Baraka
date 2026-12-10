@@ -1,13 +1,6 @@
-import {
-  deleteDoc,
-  doc,
-  increment,
-  serverTimestamp,
-  writeBatch,
-} from 'firebase/firestore';
 import { Plus, Printer, Receipt, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { apiRequest, ApiError } from '../../lib/api';
 import type {
   CustomerLedger,
   DateFilterPreset,
@@ -16,9 +9,9 @@ import type {
   ReceiptData,
   SaleLineItem,
   SaleRecord,
+  UdharEntry,
 } from '../../types/store';
 import {
-  createSafeId,
   formatCurrency,
   formatNumber,
   getTodayDateStr,
@@ -27,6 +20,7 @@ import {
 } from '../../utils/formatters';
 
 interface SalesTabProps {
+  token: string;
   sales: SaleRecord[];
   inventoryItems: InventoryItem[];
   customers: CustomerLedger[];
@@ -34,9 +28,17 @@ interface SalesTabProps {
   customStart: string;
   customEnd: string;
   onShowReceipt: (receipt: ReceiptData) => void;
+  onSaleSaved: (payload: {
+    sales: SaleRecord[];
+    items: InventoryItem[];
+    customers: CustomerLedger[];
+    udharEntries: UdharEntry[];
+  }) => void;
+  onSalesUpdated: (sales: SaleRecord[]) => void;
 }
 
 export function SalesTab({
+  token,
   sales,
   inventoryItems,
   customers,
@@ -44,6 +46,8 @@ export function SalesTab({
   customStart,
   customEnd,
   onShowReceipt,
+  onSaleSaved,
+  onSalesUpdated,
 }: SalesTabProps) {
   const [dateStr, setDateStr] = useState(getTodayDateStr());
   const [paymentType, setPaymentType] = useState<PaymentType>('cash');
@@ -144,121 +148,50 @@ export function SalesTab({
     }
 
     setSaving(true);
-    const saleId = createSafeId('sale');
-    const billNumber = `BILL-${String(Date.now()).slice(-6)}`;
-    const cleanLines = validLines.map((l) => ({
-      itemId: l.itemId,
-      name: l.name.trim().slice(0, 120),
-      unit: l.unit.trim().slice(0, 30) || 'عدد',
-      quantity: Number(l.quantity),
-      rate: Number(l.rate),
-      total: Math.round(Number(l.quantity) * Number(l.rate) * 100) / 100,
-    }));
-
-    const finalTotal =
-      Math.round(cleanLines.reduce((s, l) => s + l.total, 0) * 100) / 100;
-    const paidAmount = paymentType === 'cash' ? finalTotal : 0;
-
     try {
-      const batch = writeBatch(db);
-      let finalCustomerId = selectedCustomerId;
-      let finalCustomerName = walkInName.trim() || 'نقد کسٹمر';
-      let finalCustomerPhone = walkInPhone.trim();
-
-      if (paymentType === 'udhar') {
-        if (selectedCustomerId) {
-          const cust = customers.find((c) => c.id === selectedCustomerId);
-          if (cust) {
-            finalCustomerName = cust.name;
-            finalCustomerPhone = cust.phone;
-            batch.update(doc(db, 'customers', cust.id), {
-              totalUdhar: increment(finalTotal),
-              balance: increment(finalTotal),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } else {
-          finalCustomerId = createSafeId('cust');
-          batch.set(doc(db, 'customers', finalCustomerId), {
-            name: finalCustomerName.slice(0, 100),
-            phone: finalCustomerPhone.slice(0, 24),
-            address: '',
-            totalUdhar: finalTotal,
-            totalRecovery: 0,
-            balance: finalTotal,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        const udharEntryId = createSafeId('udh');
-        batch.set(doc(db, 'udhar_entries', udharEntryId), {
-          customerId: finalCustomerId,
-          customerName: finalCustomerName.slice(0, 100),
-          type: 'udhar',
-          amount: finalTotal > 0 ? finalTotal : 1,
+      const res = await apiRequest<{
+        sale: SaleRecord;
+        sales: SaleRecord[];
+        items: InventoryItem[];
+        customers: CustomerLedger[];
+        udharEntries: UdharEntry[];
+      }>('/api/admin/sales', {
+        method: 'POST',
+        token,
+        body: {
           dateStr,
-          saleId,
-          note: `بل ${billNumber} (${cleanLines.map((l) => l.name).join('، ')})`.slice(0, 300),
-          createdAt: serverTimestamp(),
-        });
-      }
-
-      batch.set(doc(db, 'sales', saleId), {
-        billNumber,
-        dateStr,
-        customerId: finalCustomerId,
-        customerName: finalCustomerName.slice(0, 100),
-        customerPhone: finalCustomerPhone.slice(0, 24),
-        paymentType,
-        totalAmount: finalTotal,
-        paidAmount,
-        lineItems: cleanLines,
-        sourceOrderId: '',
-        notes: notes.trim().slice(0, 300),
-        createdAt: serverTimestamp(),
+          paymentType,
+          customerId: selectedCustomerId,
+          customerName: walkInName.trim(),
+          customerPhone: walkInPhone.trim(),
+          notes: notes.trim(),
+          lineItems: validLines,
+        },
       });
 
-      // Deduct inventory stock
-      const stockMap = new Map<string, number>();
-      for (const l of cleanLines) {
-        if (l.itemId) {
-          stockMap.set(l.itemId, (stockMap.get(l.itemId) || 0) + l.quantity);
-        }
-      }
-      for (const [itemId, qty] of stockMap.entries()) {
-        const inv = inventoryItems.find((x) => x.id === itemId);
-        if (inv) {
-          const newStock = Math.round((inv.stock - qty) * 1000) / 1000;
-          batch.update(doc(db, 'items', itemId), {
-            stock: increment(-qty),
-            updatedAt: serverTimestamp(),
-          });
-          batch.update(doc(db, 'public_items', itemId), {
-            inStock: newStock > 0,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      await batch.commit();
+      onSaleSaved({
+        sales: res.sales,
+        items: res.items,
+        customers: res.customers,
+        udharEntries: res.udharEntries,
+      });
 
       onShowReceipt({
         title: 'سیل بل رسید',
-        billNumber,
-        dateStr,
-        customerName: finalCustomerName,
-        customerPhone: finalCustomerPhone,
-        paymentTypeLabel: paymentType === 'cash' ? 'نقد وصول' : 'اُدھار کھاتہ',
-        lines: cleanLines.map((l) => ({
+        billNumber: res.sale.billNumber,
+        dateStr: res.sale.dateStr,
+        customerName: res.sale.customerName,
+        customerPhone: res.sale.customerPhone,
+        paymentTypeLabel: res.sale.paymentType === 'cash' ? 'نقد وصول' : 'اُدھار کھاتہ',
+        lines: res.sale.lineItems.map((l) => ({
           name: l.name,
           qtyLabel: `${formatNumber(l.quantity)} ${l.unit}`,
           rate: l.rate,
           total: l.total,
         })),
-        totalAmount: finalTotal,
-        paidAmount,
-        notes: notes.trim(),
+        totalAmount: res.sale.totalAmount,
+        paidAmount: res.sale.paidAmount,
+        notes: res.sale.notes,
       });
 
       setLines([{ itemId: '', name: '', unit: 'کلو', quantity: 1, rate: 0, total: 0 }]);
@@ -267,7 +200,9 @@ export function SalesTab({
       setSelectedCustomerId('');
       setNotes('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `sales/${saleId}`);
+      setErrorMsg(
+        error instanceof ApiError ? error.message : 'سیل بل محفوظ کرنے میں دشواری پیش آئی۔',
+      );
     } finally {
       setSaving(false);
     }
@@ -275,9 +210,13 @@ export function SalesTab({
 
   const handleDeleteSale = async (saleId: string) => {
     try {
-      await deleteDoc(doc(db, 'sales', saleId));
+      const res = await apiRequest<{ sales: SaleRecord[] }>(
+        `/api/admin/sales/${encodeURIComponent(saleId)}`,
+        { method: 'DELETE', token },
+      );
+      onSalesUpdated(res.sales);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `sales/${saleId}`);
+      setErrorMsg(error instanceof ApiError ? error.message : 'حذف کرنے میں دشواری پیش آئی۔');
     }
   };
 
@@ -307,7 +246,7 @@ export function SalesTab({
                 className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-[#F6FAF6] border border-[#E2EFE5] rounded-xl p-3"
               >
                 <div className="sm:col-span-4 space-y-1">
-                  <label className="block text-[11px] font-semibold text-[#3D5A47]">
+                  <label className="block text-xs font-semibold text-[#3D5A47]">
                     سامان منتخب کریں یا لکھیں
                   </label>
                   <select
@@ -332,7 +271,7 @@ export function SalesTab({
                 </div>
 
                 <div className="sm:col-span-2 space-y-1">
-                  <label className="block text-[11px] font-semibold text-[#3D5A47]">یونٹ</label>
+                  <label className="block text-xs font-semibold text-[#3D5A47]">یونٹ</label>
                   <select
                     value={line.unit}
                     onChange={(e) => handleUpdateLine(idx, { unit: e.target.value })}
@@ -347,7 +286,7 @@ export function SalesTab({
                 </div>
 
                 <div className="sm:col-span-2 space-y-1">
-                  <label className="block text-[11px] font-semibold text-[#3D5A47]">مقدار</label>
+                  <label className="block text-xs font-semibold text-[#3D5A47]">مقدار</label>
                   <input
                     type="number"
                     step="any"
@@ -361,7 +300,7 @@ export function SalesTab({
                 </div>
 
                 <div className="sm:col-span-2 space-y-1">
-                  <label className="block text-[11px] font-semibold text-[#3D5A47]">ریٹ</label>
+                  <label className="block text-xs font-semibold text-[#3D5A47]">ریٹ</label>
                   <input
                     type="number"
                     step="any"
@@ -376,7 +315,7 @@ export function SalesTab({
 
                 <div className="sm:col-span-2 flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-[10px] text-[#5C7866]">رقم</div>
+                    <div className="text-xs text-[#5C7866]">رقم</div>
                     <div className="font-tabular text-sm font-bold text-[#112418]">
                       {formatNumber(line.total)}
                     </div>
@@ -521,7 +460,6 @@ export function SalesTab({
         </form>
       </section>
 
-      {/* Sales History List */}
       <section className="bg-white border border-[#D5E6D8] rounded-2xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-[#ECF5EE] flex flex-wrap items-center justify-between gap-3">
           <div>
